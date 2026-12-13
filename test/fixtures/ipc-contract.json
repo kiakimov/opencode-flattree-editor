@@ -1,0 +1,19 @@
+{
+  "id": "flattree-editor.fs.v6",
+  "methods": [
+    "read",
+    "write",
+    "forceWrite",
+    "resolve",
+    "reveal",
+    "list",
+    "exists",
+    "isText",
+    "linkTarget",
+    "sameFile",
+    "contained",
+    "gitRoot",
+    "gitChanges",
+    "gitHead"
+  ]
+}

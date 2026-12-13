@@ -1,0 +1,13 @@
+# Dependencies and local build output
+node_modules/
+/gui-experimental.cjs
+/coverage/
+*.tgz
+
+# Local machine data and credentials
+.DS_Store
+.env
+.env.*
+!.env.example
+login.txt
+trust.txt

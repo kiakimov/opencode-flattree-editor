@@ -1,0 +1,70 @@
+{
+  "name": "opencode-flattree-editor",
+  "version": "1.0.0",
+  "description": "File editor, compact project tree, folder browser, Git marks, and code questions for OpenCode Desktop.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kiakimov/opencode-flattree-editor.git"
+  },
+  "homepage": "https://github.com/kiakimov/opencode-flattree-editor#readme",
+  "bugs": {
+    "url": "https://github.com/kiakimov/opencode-flattree-editor/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./gui-experimental": "./gui-experimental.cjs"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "files": [
+    "index.js",
+    "gui-experimental.cjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "editor",
+    "file-editor",
+    "markdown",
+    "desktop",
+    "file-tree"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings=0",
+    "lint:fix": "eslint . --fix",
+    "pretest": "npm run build",
+    "test": "node --test test/*.test.mjs",
+    "test:fuzz": "node --test \"test/property-*.test.mjs\"",
+    "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"src/**\" \"test/*.test.mjs\"",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run build && npm test"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.5.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-solid": "^0.14.5",
+    "fast-check": "^4.10.2",
+    "globals": "^16.5.0",
+    "material-icon-theme": "5.41.0",
+    "solid-js": "^1.9.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.72.2",
+    "vite": "^7.0.0",
+    "vite-plugin-solid": "^2.11.0"
+  }
+}
