@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   editorIds,
   hasFiles,
+  legacyFiles,
   keyFor,
   LAUNCHER,
   launcherTab,
@@ -11,7 +12,43 @@ import {
   PLUGIN,
   tabId,
   tabKey,
+  trackDraft,
 } from "../src/tabs.ts";
+
+test("a late save cannot replace a reopened tab's newer draft", async () => {
+  const drafts = new Map();
+  const first = trackDraft(drafts, "file");
+  first.set({ text: "B" });
+  const write = Promise.withResolvers();
+  const saved = write.promise.then(() => {
+    if (first.current()) first.set({ text: "C", baseline: "B" });
+  });
+  first.set({ text: "C" });
+  assert.ok(first.current());
+  const reopened = trackDraft(drafts, "file");
+  reopened.set({ text: "D" });
+  write.resolve();
+  await saved;
+  assert.equal(drafts.get("file").text, "D");
+  assert.ok(reopened.current());
+  reopened.set(undefined);
+  assert.equal(drafts.size, 0);
+});
+
+test("legacy names require filesystem identity and skip unrelated history", async () => {
+  const files = legacyFiles();
+  files.remember("Foo.txt", "Windows-1251");
+  files.remember("Other.txt", "Windows-1251");
+  assert.equal(await files.lookup("foo.txt", async () => false), "foo.txt");
+  assert.equal(await files.lookup("foo.txt", async (name) => {
+    assert.equal(name, "Foo.txt");
+    return true;
+  }), "Foo.txt");
+  files.remember("Foo.txt", "UTF-8");
+  assert.equal(await files.lookup("foo.txt", assert.fail), "foo.txt");
+  files.remove(() => true);
+  assert.equal(files.has("Other.txt"), false);
+});
 
 test("Open file can be closed after the last file and stays closed until reopened", () => {
   assert.equal(launcherTab([LAUNCHER, "file:a"]), undefined);

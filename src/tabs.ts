@@ -1,4 +1,50 @@
 import { canonicalPath } from "./paths.ts";
+import type { Encoding } from "./encoding.ts";
+import type { Indentation } from "./edit.ts";
+
+export type Draft = { text: string; baseline: string; original: Encoding; encoding: Encoding; indentation?: Indentation };
+
+// A reopened tab can replace the draft while the previous tab's write is pending.
+export function trackDraft(drafts: Map<string, Draft>, path: string) {
+  let owned = drafts.get(path);
+  return {
+    current: () => drafts.get(path) === owned,
+    set(next: Draft | undefined) {
+      owned = next;
+      if (next) drafts.set(path, next);
+      else drafts.delete(path);
+    },
+  };
+}
+
+// Case folding narrows the lookup; only the filesystem can confirm an alias.
+export function legacyFiles() {
+  const paths = new Map<string, Set<string>>();
+  const key = (path: string) => path.normalize().toLowerCase();
+  return {
+    remember(path: string, encoding: Encoding) {
+      const id = key(path);
+      const names = paths.get(id);
+      if (encoding === "Windows-1251") {
+        if (names) names.add(path);
+        else paths.set(id, new Set([path]));
+      } else if (names?.delete(path) && !names.size) paths.delete(id);
+    },
+    async lookup(path: string, same: (candidate: string) => Promise<boolean>) {
+      const names = paths.get(key(path));
+      if (!names || names.has(path)) return path;
+      for (const candidate of names) if (await same(candidate)) return candidate;
+      return path;
+    },
+    remove(affected: (path: string) => boolean) {
+      for (const [id, names] of paths) {
+        for (const path of names) if (affected(path)) names.delete(path);
+        if (!names.size) paths.delete(id);
+      }
+    },
+    has: (path: string) => paths.get(key(path))?.has(path) ?? false,
+  };
+}
 
 // Tab identity: the host stores these ids and hands them back in `list`.
 export const PLUGIN = "flattree-editor";

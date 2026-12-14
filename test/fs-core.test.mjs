@@ -161,7 +161,7 @@ test("CRLF and BOM survive a round trip", async () => {
   assert.equal(read.eol, "crlf");
   assert.equal(read.bom, true);
 
-  await writeTextFile(file, "a\nb\nc\n", read.text);
+  assert.equal(await writeTextFile(file, "a\nb\nc\n", read.text), true);
   const raw = await readFile(file);
   assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
   assert.equal(raw.includes(Buffer.from("\r\n")), true);

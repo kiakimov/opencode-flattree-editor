@@ -70,6 +70,15 @@ test("the caret's match is the one highlighted in the count", () => {
   assert.equal(matchIndexAt(matches, 0), 0, "off a match, the first is current");
 });
 
+test("an adjacent selection advances and replaces the selected occurrence", () => {
+  const matches = findMatches("aaa", "a");
+  const current = matchAt(matches, 1);
+  assert.equal(current, matches[1]);
+  assert.equal(stepMatch(matches, current.end), matches[2]);
+  assert.equal(stepMatch(matches, current.start, true), matches[0]);
+  assert.equal(replaceAll("aaa", [current], "X").text, "aXa");
+});
+
 test("matchAt finds the match the caret is inside or at the end of", () => {
   const matches = findMatches(text, "beta");
   // 6..10 is "Beta".
@@ -86,21 +95,21 @@ test("matchAt finds the match the caret is inside or at the end of", () => {
 });
 
 test("replace all replaces every match and reports the count", () => {
-  const result = replaceAll("one two one", "one", "1");
+  const result = replaceAll("one two one", findMatches("one two one", "one"), "1");
   assert.deepEqual(result, { text: "1 two 1", count: 2 });
 
-  assert.deepEqual(replaceAll("abc", "x", "y"), { text: "abc", count: 0 });
+  assert.deepEqual(replaceAll("abc", [], "y"), { text: "abc", count: 0 });
 });
 
 test("a replacement is literal text", () => {
   // `$&` is a pattern in some editors; here it means those two characters.
-  assert.deepEqual(replaceAll("a a", "a", "$&"), { text: "$& $&", count: 2 });
-  assert.deepEqual(replaceAll("x", "x", "\\n"), { text: "\\n", count: 1 });
+  assert.deepEqual(replaceAll("a a", findMatches("a a", "a"), "$&"), { text: "$& $&", count: 2 });
+  assert.deepEqual(replaceAll("x", findMatches("x", "x"), "\\n"), { text: "\\n", count: 1 });
 });
 
 test("replace all keeps the text it was not asked to touch", () => {
   const source = "const x = 1;\nconst xx = 2;\nconst x = 3;\n";
-  const result = replaceAll(source, "const", "let");
+  const result = replaceAll(source, findMatches(source, "const"), "let");
   assert.equal(result.count, 3);
   assert.equal(
     result.text,

@@ -50,7 +50,7 @@ test("replaceAll reports every match and replaces only those spans", () => {
       fc.boolean(),
       (text, query, replacement, caseSensitive) => {
         const matches = findMatches(text, query, { caseSensitive });
-        const result = replaceAll(text, query, replacement, { caseSensitive });
+        const result = replaceAll(text, matches, replacement);
         assert.equal(result.count, matches.length);
 
         // Rebuilding from the reported spans must equal the function's answer.
@@ -74,7 +74,7 @@ test("replacing a case-sensitive query with itself is a no-op", () => {
       fc.string({ maxLength: 60 }),
       fc.string({ minLength: 1, maxLength: 6 }),
       (text, query) => {
-        const result = replaceAll(text, query, query, { caseSensitive: true });
+        const result = replaceAll(text, findMatches(text, query, { caseSensitive: true }), query);
         assert.equal(result.text, text);
       },
     ),
@@ -100,6 +100,8 @@ test("stepping and the match count always land on a listed match", () => {
         }
 
         const inside = matchAt(matches, position);
+        const starting = matches.find((match) => match.start === position);
+        if (starting) assert.equal(inside, starting);
         if (inside) assert.ok(matches.includes(inside));
         if (matches.length > 0) {
           const index = matchIndexAt(matches, position);

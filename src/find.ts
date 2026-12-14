@@ -13,9 +13,11 @@ type FindOptions = {
 
 /** The match a caret sits in, or inside at its end, for stepping and replacing. */
 export function matchAt(matches: readonly Match[], position: number) {
-  return matches.find(
-    (match) => position >= match.start && position <= match.end,
-  );
+  const index = matches.findIndex((match) => position <= match.end);
+  const match = matches[index];
+  if (!match || position < match.start) return undefined;
+  const next = matches[index + 1];
+  return next?.start === position ? next : match;
 }
 
 /** Every non-overlapping match, in order. An empty query matches nothing. */
@@ -75,11 +77,9 @@ export function matchIndexAt(matches: readonly Match[], position: number) {
  */
 export function replaceAll(
   text: string,
-  query: string,
+  matches: readonly Match[],
   replacement: string,
-  options: FindOptions = {},
 ): { text: string; count: number } {
-  const matches = findMatches(text, query, options);
   if (matches.length === 0) return { text, count: 0 };
 
   let out = "";

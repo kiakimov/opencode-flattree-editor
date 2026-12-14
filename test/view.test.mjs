@@ -5,6 +5,7 @@ import fc from "fast-check";
 import { FUZZ } from "./fixtures/fuzz.mjs";
 import {
   breadcrumbs,
+  createRowMeasure,
   crumbTrail,
   delimiterFor,
   gutterText,
@@ -12,6 +13,33 @@ import {
   lineOffsets,
   parseTable,
 } from "../src/view.ts";
+
+test("wrapped heights survive edits and moves but not layout changes or removal", () => {
+  const rows = createRowMeasure();
+  const measured = [];
+  const height = (line) => {
+    measured.push(line);
+    return line.length + 1;
+  };
+  assert.deepEqual(rows("aa\nb\naa\n", "wide", height), [3, 2, 3, 1]);
+  assert.deepEqual(measured.splice(0), ["aa", "b", ""]);
+  assert.deepEqual(rows("b\nccc\naa", "wide", height), [2, 4, 3]);
+  assert.deepEqual(measured.splice(0), ["ccc"]);
+  rows("aa\n", "wide", height);
+  assert.deepEqual(measured.splice(0), [""]);
+  rows("aa\n", "narrow", height);
+  assert.deepEqual(measured, ["aa", ""]);
+});
+
+test("cached row counts agree with fresh measurement across edits", () => {
+  fc.assert(fc.property(fc.array(fc.tuple(fc.string(), fc.integer({ min: 1, max: 8 }))), (edits) => {
+    const measure = createRowMeasure();
+    for (const [text, width] of edits) {
+      const height = (line) => Math.max(1, Math.ceil(line.length / width));
+      assert.deepEqual(measure(text, String(width), height), text.split("\n").map(height));
+    }
+  }), FUZZ);
+});
 
 test("line links point to the requested UTF-16 line boundaries", () => {
   assert.deepEqual(lineOffsets("😀\n\nlast", { start: 2, end: 2 }), { start: 3, end: 3 });

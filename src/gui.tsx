@@ -56,7 +56,6 @@ import {
   type GitRoot,
   type LinkTarget,
   type ReadResult,
-  type WriteResult,
 } from "./fs-core";
 import { actionArgs, actionsFor, defaultActionsJSON, isFileAction, parseActionsJSON, shellCommand, type Action, type Target } from "./actions";
 import { runSessionAction } from "./session-action";
@@ -84,12 +83,15 @@ import {
   PLUGIN,
   editorIds,
   hasFiles,
+  legacyFiles,
   launcherTab,
   keyFor,
   pathFromId,
   pickShown,
   tabId,
   tabKey,
+  trackDraft,
+  type Draft,
 } from "./tabs";
 import { explain, isExternalChange } from "./status";
 import { fsCode } from "./codes";
@@ -126,6 +128,7 @@ const SYNTAX_COLOURS: Record<TokenKind, JSX.CSSProperties | undefined> = {
   literal: { color: "var(--color-syntax-literal, #2b7fd4)" },
 };
 import {
+  createRowMeasure,
   crumbTrail,
   delimiterFor,
   gutterText,
@@ -170,7 +173,7 @@ import {
 } from "./question";
 
 // The startup log and Copy diagnostics report the same build marker.
-const GUI_VERSION = "gui v42";
+const GUI_VERSION = "gui v47";
 const EDITOR_ICON = "file-tree";
 const GIT_BLUE = "var(--flattree-git-modified, light-dark(#2463b5, #82adff))";
 const GIT_GREEN = "var(--flattree-git-added, light-dark(#1a7138, #71cf91))";
@@ -183,7 +186,7 @@ const EncodingSchema = Schema.Literals(encodings);
 const Fs = Ipc.define({
   // Bumped when methods are added: the host keeps the contract registered under
   // an id across plugin reloads, so an old id would answer with the old methods.
-  id: "flattree-editor.fs.v6",
+  id: "flattree-editor.fs.v7",
   methods: {
     read: {
       input: Schema.Struct({ path: Schema.String, base: Schema.String, legacy: Schema.optional(Schema.Boolean) }),
@@ -205,11 +208,7 @@ const Fs = Ipc.define({
         original: EncodingSchema,
         encoding: EncodingSchema,
       }),
-      output: Schema.Struct({
-        message: Schema.String,
-        mtimeMs: Schema.Number,
-        size: Schema.Number,
-      }),
+      output: Schema.Boolean,
     },
     forceWrite: {
       input: Schema.Struct({
@@ -219,11 +218,7 @@ const Fs = Ipc.define({
         base: Schema.String,
         text: Schema.String,
       }),
-      output: Schema.Struct({
-        message: Schema.String,
-        mtimeMs: Schema.Number,
-        size: Schema.Number,
-      }),
+      output: Schema.Boolean,
     },
     resolve: {
       input: Schema.Struct({ path: Schema.String, base: Schema.String }),
@@ -320,14 +315,14 @@ type FsClient = {
     expected: string;
     original: Encoding;
     encoding: Encoding;
-  }): Promise<WriteResult>;
+  }): Promise<boolean>;
   forceWrite(input: {
     encoding?: Encoding;
     original?: Encoding;
     path: string;
     base: string;
     text: string;
-  }): Promise<WriteResult>;
+  }): Promise<boolean>;
   resolve(input: { path: string; base: string }): Promise<string>;
   reveal(input: { path: string; base: string }): Promise<boolean>;
   list(input: {
@@ -344,11 +339,9 @@ type FsClient = {
   gitHead(input: { root: string; path: string }): Promise<string | null>;
 };
 
-// One buffer per path, so switching tabs does not throw away unsaved text.
-// The host owns which tabs exist and their order; this only caches their state.
-type Buffer = { text: string; baseline: string; dirty: boolean; original: Encoding; encoding: Encoding; indentation?: Indentation };
-
-const buffers = new Map<string, Buffer>();
+// Only drafts need to outlive their editor. Clean files are read again on open.
+const drafts = new Map<string, Draft>();
+const legacyPaths = legacyFiles();
 type LineNavigation = { path: string; session: MountedSession; lines: LineSpan; focus: boolean };
 const [tick, setTick] = createSignal(0);
 
@@ -1127,6 +1120,7 @@ function Editor(props: {
   // path arrives as a different tab, not as a changed prop.
   /* eslint-disable solid/reactivity -- per-tab initialization */
   const launcher = !props.path;
+  const draft = trackDraft(drafts, props.path);
 
   const [pathInput, setPathInput] = createSignal(props.path);
   const [text, setText] = createSignal("");
@@ -1196,17 +1190,22 @@ function Editor(props: {
     // A conflict is a decision for the user, not something to retry on a timer.
     if (!dirty() || conflict()) return;
     if (!autoSave()) return;
-    timer = setTimeout(() => { if (autoSave()) void save(true); }, autosaveMs);
+    timer = setTimeout(() => { if (autoSave() && draft.current()) void save(true); }, autosaveMs);
   }
 
-  // Keep the shared buffer in step so a tab switch does not lose the draft.
   function persist() {
     if (!props.path) return;
     const next = text();
     const nextDirty = next !== baseline || encoding() !== original;
-    const previous = buffers.get(props.path);
-    buffers.set(props.path, { text: next, baseline, dirty: nextDirty, encoding: encoding(), original, indentation: indentation() });
-    if (!previous || previous.dirty !== nextDirty) bump();
+    const previous = drafts.get(props.path);
+    if (nextDirty) {
+      draft.set({ text: next, baseline, encoding: encoding(), original, indentation: indentation() });
+    } else {
+      if (!draft.current()) return;
+      legacyPaths.remember(props.path, original);
+      draft.set(undefined);
+    }
+    if (!!previous !== nextDirty) bump();
   }
 
   function resetHistory(value: string) {
@@ -1296,7 +1295,7 @@ function Editor(props: {
   async function flushCurrent() {
     const target = props.path;
     const content = text();
-    if (!autoSave() || saving || !target || !dirty() || !loaded()) return;
+    if (!autoSave() || saving || !target || !dirty() || !loaded() || !draft.current()) return;
     // Never flush an empty buffer over a file that had content.
     if (content.length === 0 && baseline.length > 0) return;
     // An unresolved conflict stays unresolved; the user decides.
@@ -1313,6 +1312,7 @@ function Editor(props: {
         expected: baseline,
       });
       props.git.refresh(target);
+      if (!draft.current()) return;
       baseline = content;
       original = output;
       if (text() === content && encoding() === output) setDirty(false);
@@ -1446,7 +1446,7 @@ function Editor(props: {
             expected: baseline,
           }));
       props.git.refresh(target);
-      if (seq !== fileSeq) return;
+      if (seq !== fileSeq || !draft.current()) return;
 
       baseline = content;
       original = output;
@@ -1478,7 +1478,7 @@ function Editor(props: {
       if (seq === fileSeq) setBusy(false);
       if (queued) {
         queued = false;
-        scheduleAutosave();
+        if (draft.current()) scheduleAutosave();
       }
     }
   }
@@ -1532,10 +1532,12 @@ function Editor(props: {
     }
   }
 
-  // Find and replace over the open file. Matches are recomputed from the text
-  // every time, so a keystroke in the editor cannot leave a stale span behind.
-  const matches = () =>
-    findMatches(text(), findQuery(), { caseSensitive: findCase() });
+  // Preview, navigation and replacement share one scan of the current text.
+  const matches = createMemo(() =>
+    findOpen() && view() === "source" && !compare() && findQuery()
+      ? findMatches(text(), findQuery(), { caseSensitive: findCase() })
+      : [],
+  );
 
   const matchLabel = () => {
     if (findQuery() === "") return "";
@@ -1590,7 +1592,7 @@ function Editor(props: {
   function changeQuery(value: string) {
     setFindQuery(value);
     setFindAt(0);
-    const first = findMatches(text(), value, { caseSensitive: findCase() })[0];
+    const first = matches()[0];
     if (first) revealSelection(first, false);
   }
 
@@ -1637,20 +1639,16 @@ function Editor(props: {
     });
     // The replacement may match the query again; start after it.
     requestAnimationFrame(() => {
-      const refreshed = findMatches(text(), findQuery(), {
-        caseSensitive: findCase(),
-      });
-      setFindAt(0);
+      const refreshed = matches();
       const next = stepMatch(refreshed, match.start + findReplace().length);
+      setFindAt(next ? matchIndexAt(refreshed, next.start) : 0);
       if (next) revealSelection(next);
     });
     setStatus("Replaced 1 match.");
   }
 
   function replaceEvery() {
-    const result = replaceAll(text(), findQuery(), findReplace(), {
-      caseSensitive: findCase(),
-    });
+    const result = replaceAll(text(), matches(), findReplace());
     if (result.count === 0) {
       setStatus("Nothing to replace.");
       return;
@@ -1747,10 +1745,8 @@ function Editor(props: {
 
           // The tab no longer has anything pending for its old path.
           if (content !== text() || output !== encoding()) return;
-          buffers.delete(props.path);
-          if (!buffers.get(absolute)?.dirty) {
-            buffers.set(absolute, { text: content, baseline: content, dirty: false, original: output, encoding: output });
-          }
+          if (draft.current()) draft.set(undefined);
+          legacyPaths.remember(absolute, output);
           setDirty(false);
           setConflict(false);
           cancelAutosave();
@@ -2039,8 +2035,8 @@ function Editor(props: {
 
   onMount(() => {
     if (launcher) return;
-    const cached = buffers.get(props.path);
-    if (cached?.dirty) {
+    const cached = drafts.get(props.path);
+    if (cached) {
       original = cached.original;
       setEncoding(cached.encoding);
       setIndentation(cached.indentation);
@@ -2052,7 +2048,7 @@ function Editor(props: {
       setStatus("Restored unsaved changes.");
       return;
     }
-    void load(props.path, props.base(), true, cached?.original === "Windows-1251");
+    void load(props.path, props.base(), true, legacyPaths.has(props.path));
   });
 
   // Closing the panel between a keystroke and the autosave timer must not drop it.
@@ -2069,7 +2065,7 @@ function Editor(props: {
     return highlight(text(), detectLanguage(props.path));
   });
   const table = createMemo(() =>
-    isTablePath(props.path)
+    view() === "table" && !compare() && isTablePath(props.path)
       ? parseTable(text(), delimiterFor(props.path))
       : undefined,
   );
@@ -2111,6 +2107,21 @@ function Editor(props: {
   });
   const [area, setArea] = createSignal<HTMLTextAreaElement>();
   const [mirror, setMirror] = createSignal<HTMLDivElement>();
+
+  // Each open tab keeps its textarea, including its selection and scroll position.
+  createEffect(on(() => props.visible(), (active) => {
+    if (!active || launcher) return;
+    // Focus on activation, never on a late file read after the user switched to chat.
+    const previous = document.activeElement;
+    const frame = requestAnimationFrame(() => {
+      if (view() === "source" && !compare() && !props.lineNavigation()?.focus &&
+          (document.activeElement === previous || document.activeElement === document.body)) {
+        area()?.focus({ preventScroll: true });
+      }
+    });
+    onCleanup(() => cancelAnimationFrame(frame));
+  }));
+
   const numbers = () => {
     const lines = Math.max(1, text().split("\n").length);
     return gutterText(lines, wordWrap() ? wrappedRows() : []);
@@ -2145,25 +2156,27 @@ function Editor(props: {
     return parseFloat(style.lineHeight) || 20;
   }
 
+  let measureRows = createRowMeasure();
   function measure() {
     const box = mirror();
     const field = area();
     // The painted layer must wrap at the textarea's client width, without the scrollbar.
     measurePaint();
-    if (!wordWrap() || !showGutter() || !box || !field) {
+    if (!wordWrap() || !showGutter() || view() !== "source" || compare()) {
+      measureRows = createRowMeasure();
       setWrappedRows([]);
       return;
     }
+    if (!props.visible() || !box || !field) return;
     const lineHeight = sizeMirror(box, field);
     if (!lineHeight) return;
 
-    const rows = text()
-      .split("\n")
-      .map((line) => {
-        box.textContent = line.length > 0 ? line : "\u00a0";
-        const height = box.getBoundingClientRect().height;
-        return Math.max(1, Math.round(height / lineHeight));
-      });
+    const style = getComputedStyle(box);
+    const layout = `${box.style.width}:${style.fontFamily}:${style.fontSize}:${style.fontWeight}:${style.letterSpacing}:${style.tabSize}:${lineHeight}`;
+    const rows = measureRows(text(), layout, (line) => {
+      box.textContent = line || "\u00a0";
+      return Math.max(1, Math.round(box.getBoundingClientRect().height / lineHeight));
+    });
 
     setWrappedRows(rows);
     if (gutter) gutter.scrollTop = field.scrollTop;
@@ -2198,6 +2211,8 @@ function Editor(props: {
   });
 
   createEffect(() => {
+    props.visible();
+    compare();
     view();
     text();
     wordWrap();
@@ -3161,11 +3176,7 @@ function Editor(props: {
               }}
               spellcheck={false}
               placeholder="Changes autosave after a pause; Ctrl+S saves now."
-              class={
-                tokens()
-                  ? "flattree-editor-code flattree-editor-painted"
-                  : "flattree-editor-code"
-              }
+              class={tokens() ? "flattree-editor-painted" : undefined}
               style={{
                 flex: "1",
                 "min-width": "0",
@@ -4379,7 +4390,7 @@ export default Plugin.define({
 
     async function existingFilePath(session: MountedSession, absolute: string) {
       // Reuse a known buffer if the link uses a different spelling of the same file.
-      const paths = new Set(buffers.keys());
+      const paths = new Set(drafts.keys());
       for (const id of ctx.layout.stored(session)) {
         if (id.startsWith("file:")) paths.add(id.slice("file:".length));
       }
@@ -4387,7 +4398,7 @@ export default Plugin.define({
       for (const path of paths) {
         if (await fs.sameFile({ a: path, b: absolute })) return path;
       }
-      return absolute;
+      return legacyPaths.lookup(absolute, (a) => fs.sameFile({ a, b: absolute }));
     }
 
     console.log(`[flattree-editor] ${GUI_VERSION}`);
@@ -4477,8 +4488,7 @@ export default Plugin.define({
           if (removing) {
             const affected = (candidate: string) => sameDirectory(path, candidate) || (folder && !!insideRoot(path, candidate));
             const checkDrafts = async () => {
-              for (const [candidate, buffer] of buffers) {
-                if (!buffer.dirty) continue;
+              for (const candidate of drafts.keys()) {
                 if (affected(candidate) || (folder
                   ? await fs.contained({ path: candidate, root: path })
                   : await fs.sameFile({ a: candidate, b: path }))) {
@@ -4501,11 +4511,9 @@ export default Plugin.define({
             if (!current()) return;
             for (const id of ctx.layout.stored(session)) {
               const candidate = pathFromId(id, root);
-              if (candidate && affected(candidate) && !buffers.get(candidate)?.dirty) ctx.layout.close(keyFor(id), session);
+              if (candidate && affected(candidate) && !drafts.has(candidate)) ctx.layout.close(keyFor(id), session);
             }
-            for (const [candidate, buffer] of buffers) {
-              if (!buffer.dirty && affected(candidate)) buffers.delete(candidate);
-            }
+            legacyPaths.remove(affected);
           } else {
             const name = await ctx.dialogs.prompt({ title: operation === "folder" ? "New folder" : "New file", description: path, submit: "Create" });
             if (name === undefined || !current()) return;
@@ -4682,7 +4690,7 @@ export default Plugin.define({
           for (const id of input.open) {
             if (!id.startsWith("file:")) continue;
             const path = pathFromId(id, input.session.directory);
-            const dirty = buffers.get(path)?.dirty ?? false;
+            const dirty = drafts.has(path);
             const title = dirty ? `${basenameOf(path)} ●` : basenameOf(path);
             tabs.push({
               id,
@@ -4984,7 +4992,7 @@ export default Plugin.define({
         const navigation = cancelLineNavigation();
         void resolveLink(link, directory, true).then(async ({ target, lines, fileUrl }) => {
           const absolute = target?.kind === "file" ? canonicalPath(target.path, directory) : undefined;
-          const path = absolute && (lines || fileUrl) ? await existingFilePath(session, absolute) : absolute;
+          const path = absolute ? await existingFilePath(session, absolute) : undefined;
           const current = localLinkSession(link);
           if (current?.visit !== session.visit || !sameDirectory(current.directory, directory)) return;
           if (target?.kind === "directory") {

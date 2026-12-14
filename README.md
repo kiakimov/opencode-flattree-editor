@@ -17,11 +17,21 @@ to the `plugins` array in your global OpenCode config, `~/.config/opencode/openc
 ```
 
 Keep the other entries in your `plugins` array. If you already use a local
-checkout, replace its entry. Use `opencode-flattree-editor@1.0.1` to pin this
+checkout, replace its entry. Use `opencode-flattree-editor@1.1.0` to pin this
 release instead of following the npm `latest` tag.
 
 Open the panel with **+ → File Editor**, `/flattree`, or `Cmd/Ctrl+Shift+E`.
 The original `opencode-file-editor` uses the same shortcut.
+
+## What's new in 1.1.0
+
+- Return to a Source tab and continue typing at the previous cursor position or selection.
+- Find and replace now selects the correct occurrence when matches touch. Search
+  navigation and replacement reuse the same results.
+- Word wrap reuses measurements for unchanged lines. Editing CSV or TSV in
+  Source mode skips table parsing.
+- Closing saved files releases their text. Unsaved drafts remain available
+  during the session. Saving skips an extra filesystem lookup.
 
 ## Attribution
 
@@ -61,7 +71,8 @@ the upstream project. The upstream Git history is not included.
   files inside it and use absolute paths for files outside it. Load and save
   messages in the status bar follow the same rule. Long breadcrumbs are
   shortened in the header. Tabs mark unsaved edits with a dot.
-  Switching tabs keeps the current draft.
+  Switching tabs keeps the current draft. Returning to a Source tab restores
+  keyboard focus without moving the cursor or scrolling the editor.
 - **Browse files.** Open a folder from the launcher, a file breadcrumb, or
   **⋯ → Browse this folder**. A separate tab shows the folder name and icon.
   Use the parent button or breadcrumbs to navigate. Click to open a file or

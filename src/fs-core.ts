@@ -235,8 +235,6 @@ export type ReadResult = {
   size: number
 }
 
-export type WriteResult = { message: string; mtimeMs: number; size: number }
-
 // A text file has no NUL or stray control bytes in its first block.
 export function looksLikeText(buffer: Buffer) {
   if (buffer.length === 0) return true
@@ -398,7 +396,7 @@ export async function writeTextFile(
   expected: string | null,
   encoding?: Encoding,
   original?: Encoding,
-): Promise<WriteResult> {
+): Promise<boolean> {
   if (text.length > MAX_BYTES) throw new FsError("TOO_LARGE")
 
   let existing: ReadResult | undefined
@@ -458,8 +456,7 @@ export async function writeTextFile(
     await rm(temporary, { force: true }).catch(() => undefined)
   }
 
-  const info = await stat(path)
-  return { message: `Saved ${path}`, mtimeMs: info.mtimeMs, size: info.size }
+  return true
 }
 
 function encodeText(text: string, encoding: Encoding) {

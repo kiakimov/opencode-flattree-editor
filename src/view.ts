@@ -29,6 +29,24 @@ export function crumbTrail(path: string, sessionRoot = "") {
   return relative ? trail.slice(-breadcrumbs(relative).length) : trail;
 }
 
+/** Keep only the current document's line heights, independent of line order. */
+export function createRowMeasure() {
+  let geometry = "";
+  let heights = new Map<string, number>();
+  return (text: string, layout: string, measure: (line: string) => number) => {
+    if (layout !== geometry) heights.clear();
+    const next = new Map<string, number>();
+    const rows = text.split("\n").map((line) => {
+      const count = next.get(line) ?? heights.get(line) ?? measure(line);
+      next.set(line, count);
+      return count;
+    });
+    geometry = layout;
+    heights = next;
+    return rows;
+  };
+}
+
 /**
  * Gutter text: one number per logical line, plus a blank row for each wrapped
  * continuation, so the numbers stay beside the first row of their line.
