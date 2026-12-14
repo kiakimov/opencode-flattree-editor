@@ -1,3 +1,30 @@
+import { insideRoot, isInsideRelative, sameDirectory } from "./paths.ts";
+import type { MountedSession } from "@opencode/plugin/gui";
+
+/**
+ * A leading separator switches to directory search, unless the text is an
+ * absolute path inside the session: a pasted file path must still find files.
+ */
+export function searchQuery(input: string, root: string) {
+  const typed = input.trim();
+  const relative = insideRoot(root, typed);
+  const folders = !relative && /^[\\/]/.test(typed);
+  const text = (relative ?? (folders ? typed.slice(1) : typed)).replace(/\\/g, "/");
+  if (!isInsideRelative(text) && !(folders && !text)) return undefined;
+  return { folders, text, typed };
+}
+
+/** Ask the session index for directories before the result limit is applied. */
+export async function searchFolders(session: MountedSession, query: string, limit: number, signal: AbortSignal) {
+  const directory = session.directory;
+  const result = await session.server.client.file.find({
+    location: { directory }, query, type: "directory", limit,
+  }, { signal });
+  if (!sameDirectory(directory, result.location.directory)) return [];
+  return result.data.filter((entry) => entry.type === "directory" && isInsideRelative(entry.path))
+    .map((entry) => entry.path.replace(/[\\/]+$/, ""));
+}
+
 /** Only two complete, unmodified taps count. Never consume normal Shift shortcuts. */
 export function listenForDoubleShift(target: Window, open: () => void) {
   let pressed: number | undefined;

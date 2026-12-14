@@ -137,7 +137,7 @@ import {
   parseTable,
 } from "./view";
 import { parseRecent, pushRecent, rememberSearch, searchHistories, serializeRecent } from "./recent";
-import { listenForDoubleShift, selectedText } from "./quick-open";
+import { listenForDoubleShift, searchFolders, searchQuery, selectedText } from "./quick-open";
 import { filterBrowseEntries, limitEntries, parentOf, readBrowseFolder, sortEntries, type Entry } from "./browse";
 import {
   MAX_TREE_ROWS,
@@ -176,7 +176,7 @@ import {
 } from "./question";
 
 // The startup log and Copy diagnostics report the same build marker.
-const GUI_VERSION = "gui v50";
+const GUI_VERSION = "gui v51";
 const EDITOR_ICON = "file-tree";
 const GIT_BLUE = "var(--flattree-git-modified, light-dark(#2463b5, #82adff))";
 const GIT_GREEN = "var(--flattree-git-added, light-dark(#1a7138, #71cf91))";
@@ -962,35 +962,46 @@ type QuestionHost = {
 
 const SEARCH_LIMIT = 200;
 
-function createFileSearch(model: () => Files, query: () => string, mode: "path" | "tree") {
+function createFileSearch(model: () => Files, query: () => string, session?: () => MountedSession) {
   const [found, setFound] = createSignal<readonly string[]>([]);
   const [searching, setSearching] = createSignal(false);
   const [searchError, setSearchError] = createSignal("");
   const [highlight, setHighlight] = createSignal<string>();
   let completed = "";
   const exclusions = createMemo(activeExclusions);
-  const mask = createMemo(() => mode === "path" ? fileMask(query()) : undefined);
-  const results = createMemo(() => fileMatches(found(), query(), exclusions(), mask()));
+  const search = createMemo(() => {
+    const typed = query();
+    if (!typed) return undefined;
+    return session ? searchQuery(typed, session().directory) : { typed, folders: false, text: typed };
+  });
+  const folders = () => !!search()?.folders;
+  const text = () => search()?.text ?? "";
+  const mask = createMemo(() => session ? fileMask(text()) : undefined);
+  const results = createMemo(() => fileMatches(found(), text(), exclusions(), mask()));
   const picked = () => {
     const value = highlight();
     return value && results().includes(value) ? value : results()[0];
   };
 
   createEffect(() => {
-    const text = query();
+    const input = search();
     setFound([]);
     setHighlight(undefined);
     setSearchError("");
-    setSearching(!!text);
-    if (!text) return;
-    const needle = mask()?.query ?? text;
+    setSearching(!!input);
+    if (!input) return;
+    const needle = mask()?.query ?? text();
+    const directorySession = folders() ? session?.() : undefined;
     const file = model();
     const request = new AbortController();
     const timer = setTimeout(() => {
-      void file.search(needle, { kind: "file", limit: SEARCH_LIMIT, signal: request.signal })
+      const pending = directorySession
+        ? searchFolders(directorySession, needle, SEARCH_LIMIT, request.signal)
+        : file.search(needle, { kind: "file", limit: SEARCH_LIMIT, signal: request.signal });
+      void pending
         .then((paths) => {
           if (request.signal.aborted) return;
-          completed = text;
+          completed = input.typed;
           setFound(paths);
         })
         .catch((error) => { if (!request.signal.aborted) setSearchError(explain(error)); })
@@ -1006,14 +1017,15 @@ function createFileSearch(model: () => Files, query: () => string, mode: "path" 
     completed = "";
     return text;
   }
-  return { found, results, searching, searchError, highlight, setHighlight, picked, exclusions, takeCompleted };
+  return { found, results, searching, searchError, highlight, setHighlight, picked, exclusions, takeCompleted, folders, search };
 }
 
 function PathSearch(props: {
   ui: Ui;
   history: string[];
   file: Files;
-  root: string;
+  session: MountedSession;
+  browse: (path: string) => void;
   fs: FsClient;
   value: string;
   change: (value: string) => void;
@@ -1024,23 +1036,19 @@ function PathSearch(props: {
   const [shown, setShown] = createSignal(false);
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const [error, setError] = createSignal("");
-  const query = () => {
-    if (!shown() || historyOpen() || !sameDirectory(props.file.root, props.root)) return "";
-    const typed = props.value.trim();
-    const value = (insideRoot(props.root, typed) ?? typed).replace(/\\/g, "/");
-    return isInsideRelative(value) ? value : "";
-  };
-  const { results, searching, searchError, highlight, setHighlight, exclusions, found, takeCompleted } =
-    createFileSearch(() => props.file, query, "path");
+  const query = () => shown() && !historyOpen() && sameDirectory(props.file.root, props.session.directory)
+    ? props.value.trim() : "";
+  const { results, searching, searchError, highlight, setHighlight, exclusions, found, takeCompleted, folders, search } =
+    createFileSearch(() => props.file, query, () => props.session);
   const options = createMemo(() => historyOpen() ? props.history : results().slice(0, 10));
-  const expanded = () => historyOpen() || !!query();
+  const expanded = () => historyOpen() || !!search();
   const message = () => {
     if (historyOpen()) return options().length ? "" : "No recent searches.";
     if (error() || searchError()) return error() || searchError();
     if (searching()) return "Searching…";
     if (found().length >= SEARCH_LIMIT || results().length > options().length) return "More results possible. Refine your search.";
     if (options().length) return "";
-    return props.dialog || hasFileMask(props.value) ? "No matches." : "No matches. Enter opens the typed path.";
+    return props.dialog || folders() || hasFileMask(props.value) ? "No matches." : "No matches. Enter opens the typed path.";
   };
   const selected = () => options().indexOf(highlight() ?? "");
   const listId = `flattree-${crypto.randomUUID()}`;
@@ -1060,7 +1068,7 @@ function PathSearch(props: {
 
   function remember() {
     const completed = takeCompleted();
-    rememberSearch(props.history, query() ? props.value : completed);
+    rememberSearch(props.history, search()?.typed ?? completed);
   }
 
   function dismiss() {
@@ -1092,11 +1100,25 @@ function PathSearch(props: {
       input?.select();
       return;
     }
-    const root = props.root;
+    const root = props.session.directory;
+    const visit = props.session.visit;
+    const folder = folders();
     const absolute = canonicalPath(path, root);
     const contained = (candidate: string) => props.fs.contained({ path: candidate, root }).catch(() => false);
     const inside = await contained(absolute);
     if (run !== generation) return;
+    if (folder) {
+      const entry = inside && await props.fs.linkTarget({ path: absolute, base: root }).catch(() => null);
+      if (run !== generation || props.session.visit !== visit || !folders() ||
+          !options().includes(path) || !sameDirectory(props.session.directory, root)) return;
+      if (!entry || entry.kind !== "directory") {
+        setError("Cannot open this folder inside the session.");
+        return;
+      }
+      dismiss();
+      props.browse(absolute);
+      return;
+    }
     const target = props.dialog && inside ? await props.dialog.resolve(absolute).catch(() => undefined) : absolute;
     const allowed = inside && target && (target === absolute || (insideRoot(root, target) && await contained(target)));
     if (run !== generation || !query() || !options().includes(path) || matchesSelfOrAncestor(exclusions(), path)) return;
@@ -1121,10 +1143,10 @@ function PathSearch(props: {
       <input
         class="flattree-path-search"
         ref={(element) => (input = element)}
-        role="combobox" aria-label={props.dialog ? "Search files" : "File path"} aria-autocomplete="list"
+        role="combobox" aria-label={folders() ? "Search folders" : props.dialog ? "Search files" : "File path"} aria-autocomplete="list"
         aria-expanded={expanded()} aria-controls={expanded() ? listId : undefined}
         aria-activedescendant={selected() >= 0 ? `${listId}-${selected()}` : undefined}
-        placeholder={props.dialog ? "File name or path…" : "Search files or enter a path…"} spellcheck={false} autocomplete="off"
+        placeholder={props.dialog ? "File name or path, / for folders…" : "Search files, / for folders, or enter a path…"} spellcheck={false} autocomplete="off"
         style={{
           width: "100%", "box-sizing": "border-box", padding: "5px 32px 5px 8px",
           border: "1px solid color-mix(in srgb, currentColor 20%, transparent)", "border-radius": "6px",
@@ -1162,7 +1184,7 @@ function PathSearch(props: {
             const path = options()[selected()];
             if (expanded() && path) void choose(path);
             else {
-              const submit = props.dialog || (!historyOpen() && !hasFileMask(props.value));
+              const submit = props.dialog || (!historyOpen() && !folders() && !hasFileMask(props.value));
               dismiss();
               if (submit) props.submit();
             }
@@ -1177,17 +1199,22 @@ function PathSearch(props: {
         <props.ui.Icon name="fill-triangle-down" size="small" />
       </button>
       </div>
+      {/* Keep the centered dialog fixed across empty, loading, history and result states. */}
+      <div style={props.dialog ? { height: "min(438px, 52vh)", overflow: "auto" } : undefined}>
       <Show when={expanded()}>
         <div style={{ position: props.dialog ? "static" : "absolute", top: "100%", left: "0", right: "0", "z-index": "5", padding: "4px", "border-radius": "8px", background: "var(--background-stronger, Canvas)", color: "var(--text-base, CanvasText)", "box-shadow": props.dialog ? "none" : "0 4px 18px #0003", "font-size": "12px" }}>
-          <div id={listId} role="listbox" aria-label={historyOpen() ? "Recent searches" : "Session files"} ref={(el) => (list = el)}
-            style={{ "max-height": "min(320px, 45vh)", overflow: "auto" }}>
+          <div id={listId} role="listbox" aria-label={historyOpen() ? "Recent searches" : folders() ? "Session folders" : "Session files"} ref={(el) => (list = el)}
+            style={{ "max-height": props.dialog ? "min(410px, 52vh - 28px)" : "min(320px, 45vh)", overflow: "auto", "line-height": "15px" }}>
             <For each={options()}>{(path, index) => (
               <div role="option" id={`${listId}-${index()}`} aria-selected={highlight() === path}
                 title={path} onMouseDown={(event) => event.preventDefault()}
                 onClick={() => void choose(path)}
                 style={{ cursor: "pointer", padding: "5px 8px", "border-radius": "5px", background: highlight() === path ? "color-mix(in srgb, currentColor 12%, transparent)" : undefined }}>
                 <Show when={!historyOpen()} fallback={<span style={{ "overflow-wrap": "anywhere" }}>{path}</span>}>
-                  <span style={{ display: "flex", gap: "6px" }}><FileIcon path={path} /><strong>{basenameOf(path)}</strong></span>
+                  <span style={{ display: "flex", gap: "6px" }}>
+                    <Show when={folders()} fallback={<FileIcon path={path} />}><props.ui.Icon name="folder" size="small" /></Show>
+                    <strong>{basenameOf(path)}</strong>
+                  </span>
                   <div style={{ opacity: "0.65", "overflow-wrap": "anywhere" }}>{folderOfTreePath(path) || "."}</div>
                 </Show>
               </div>
@@ -1196,6 +1223,7 @@ function PathSearch(props: {
           <div role="status">{message()}</div>
         </div>
       </Show>
+      </div>
     </div>
   );
 }
@@ -2455,7 +2483,8 @@ function Editor(props: {
             <div
               style={{ display: "flex", gap: "6px", "align-items": "center" }}
             >
-              <PathSearch ui={props.ui} history={props.history} file={props.question.screen.file} root={props.base()} fs={props.fs}
+              <PathSearch ui={props.ui} history={props.history} file={props.question.screen.file}
+                session={props.question.session()} browse={props.browseFolder} fs={props.fs}
                 value={pathInput()} change={setPathInput} open={props.open} submit={() => void submitPath()} />
               <props.ui.IconButton
                 icon="open-file"
@@ -3808,7 +3837,7 @@ function TreeRail(props: {
     sameDirectory(props.file.root, props.sessionDirectory());
 
   const { found, results, searching, searchError, highlight, setHighlight, picked, exclusions } =
-    createFileSearch(() => props.file, () => props.visible() && scoped() ? railQuery().trim() : "", "tree");
+    createFileSearch(() => props.file, () => props.visible() && scoped() ? railQuery().trim() : "");
 
   const rules = createMemo(() => {
     const settings = treeSettings();
@@ -4556,7 +4585,13 @@ export default Plugin.define({
         return (
           <ctx.ui.Dialog title="Quick Open" size="fit">
             <PathSearch ui={ctx.ui} history={history}
-              file={screen.file} root={root} fs={fs} value={value()} change={setValue}
+              file={screen.file} session={session} fs={fs} value={value()} change={setValue}
+              browse={(path) => {
+                if (!current()) return;
+                close();
+                cancelLineNavigation();
+                openBrowse(session, path);
+              }}
               dialog={{ close, resolve: (path) => existingFilePath(session, path) }}
               submit={close}
               open={(path) => {

@@ -17,11 +17,18 @@ to the `plugins` array in your global OpenCode config, `~/.config/opencode/openc
 ```
 
 Keep the other entries in your `plugins` array. If you already use a local
-checkout, replace its entry. Use `opencode-flattree-editor@1.3.0` to pin this
+checkout, replace its entry. Use `opencode-flattree-editor@1.4.0` to pin this
 release instead of following the npm `latest` tag.
 
 Open the panel with **+ → File Editor**, `/flattree`, or `Cmd/Ctrl+Shift+E`.
 The original `opencode-file-editor` uses the same shortcut.
+
+## What's new in 1.4.0
+
+- Quick Open keeps the same size while you type. Space for ten results is
+  reserved below the search field.
+- Start a search with `/` or `\` to list only folders, for example `/src`.
+  A selected folder opens in Browse. This works in Quick Open and above Recent.
 
 ## What's new in 1.3.0
 
@@ -71,6 +78,11 @@ the upstream project. The upstream Git history is not included.
   panel closed. Selected text fills the search field. Type part of a file name
   or path to see up to ten matches under the session folder. Use ↑/↓ and Enter
   or click a result to open it. Esc or Enter without a selection closes the dialog.
+  The dialog reserves room for results so it stays in place while you type.
+- **Folder search.** In Quick Open or the field above Recent, start with `/` or
+  `\` to search only folders in the session. A session opened at the filesystem
+  root reads such text as an absolute path instead. For example, try `/src`, `\tests`
+  or `/src/**/adj*`. Select a folder to open it in Browse.
 
 - **File Editor.** Open it from the session panel's **+ → File Editor**, run
   `/flattree`, or use `Cmd/Ctrl+Shift+E`. Matching text-file links in local chats
@@ -84,9 +96,11 @@ the upstream project. The upstream Git history is not included.
   and files the editor cannot display go to OpenCode's other handlers.
 - **File Editor path field.** Search by name, including in collapsed folders.
   Click a suggestion or use ↑/↓ and Enter. Esc dismisses the suggestions.
-  Enter without a selected suggestion opens a literal path, never a mask. The dropdown shows
+  Enter without a selection opens a literal path unless it is a mask or folder query. The dropdown shows
   up to ten matches after exclusions. You can also paste a path outside the session.
-  Use **Open typed path** to open a literal file name containing `*` or `?`.
+  An absolute path inside the session still searches files, and Enter opens it.
+  Use **Open typed path** for absolute paths outside the session that start with
+  `/` or `\`, and for literal names containing `*` or `?`.
 - **Search masks.** Quick Open and the path field above Recent share the same search.
   `Adjustment*.java` matches file names at any depth, ignoring case. `*` matches
   zero or more characters, `?` matches one, and neither crosses a folder boundary.
@@ -437,6 +451,11 @@ Use OpenCode Desktop 2.5.1 for these checks:
       verify the same history. Check that the arrow stays centered in both fields.
 - [ ] Switch sessions and verify that each has its own search history. Close
       and reopen a session and check that its history is empty.
+- [ ] Type quickly in Quick Open, clear the field and open history. Check that
+      the dialog keeps its size and position.
+- [ ] Search `/src` in Quick Open and above Recent. Check that only folders are
+      listed and that a selected folder opens in Browse. Paste an absolute path
+      to a session file above Recent and press Enter; the file should open.
 - [ ] Single-click a tree file (highlight only), then double-click it. Check Enter and Space too.
 - [ ] Find Word wrap and Tree exclusions in Settings search. Verify row focus and scrolling.
 - [ ] With Auto save off, edit a file, switch sessions and return. Check that the draft remains and disk is unchanged.
