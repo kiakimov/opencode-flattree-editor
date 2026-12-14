@@ -17,11 +17,20 @@ to the `plugins` array in your global OpenCode config, `~/.config/opencode/openc
 ```
 
 Keep the other entries in your `plugins` array. If you already use a local
-checkout, replace its entry. Use `opencode-flattree-editor@1.2.0` to pin this
+checkout, replace its entry. Use `opencode-flattree-editor@1.3.0` to pin this
 release instead of following the npm `latest` tag.
 
 Open the panel with **+ → File Editor**, `/flattree`, or `Cmd/Ctrl+Shift+E`.
 The original `opencode-file-editor` uses the same shortcut.
+
+## What's new in 1.3.0
+
+- Quick Open and the search field above Recent now share file masks such as
+  `Adjustment*.java` and `src/**/Test?.java`.
+- Click ▼ or press ↓ in an empty field to reuse one of the last ten searches
+  in the current session. Closing the session clears its search history.
+- Both fields show focus with a darker border instead of an outer blue ring.
+  The dropdown arrow stays in place when the list opens.
 
 ## What's new in 1.2.0
 
@@ -75,8 +84,18 @@ the upstream project. The upstream Git history is not included.
   and files the editor cannot display go to OpenCode's other handlers.
 - **File Editor path field.** Search by name, including in collapsed folders.
   Click a suggestion or use ↑/↓ and Enter. Esc dismisses the suggestions.
-  Enter without a selected suggestion opens the typed path. The dropdown shows
+  Enter without a selected suggestion opens a literal path, never a mask. The dropdown shows
   up to ten matches after exclusions. You can also paste a path outside the session.
+  Use **Open typed path** to open a literal file name containing `*` or `?`.
+- **Search masks.** Quick Open and the path field above Recent share the same search.
+  `Adjustment*.java` matches file names at any depth, ignoring case. `*` matches
+  zero or more characters, `?` matches one, and neither crosses a folder boundary.
+  Use `src/**/Test?.java` to include any number of folders under `src`.
+  Masks filter the first 200 fuzzy candidates from OpenCode. Refine broad searches
+  if a file is missing.
+- **Recent searches.** Click the arrow in either field or press ↓ in an empty
+  field. Click a query or use ↑/↓ and Enter to search again. The ten most recent
+  distinct queries stay in memory until you close the session.
 - **Tabs and Recent.** The **File Editor** tab returns after the last file
   closes. It shows the last eight successfully opened files and a **Clear**
   button. Recent and file breadcrumbs show paths relative to the session for
@@ -413,6 +432,11 @@ Use OpenCode Desktop 2.5.1 for these checks:
       Check that Quick Open uses the selection and lists at most ten session files.
       Repeat with a selection in the editor. Check ↑/↓ and Enter, Esc, and
       Enter without a selected result. Only the selected result should open.
+- [ ] Search for `*.java` in Quick Open, clear the field and press ↓. Select
+      the query and check that the search runs again. Open ▼ above Recent and
+      verify the same history. Check that the arrow stays centered in both fields.
+- [ ] Switch sessions and verify that each has its own search history. Close
+      and reopen a session and check that its history is empty.
 - [ ] Single-click a tree file (highlight only), then double-click it. Check Enter and Space too.
 - [ ] Find Word wrap and Tree exclusions in Settings search. Verify row focus and scrolling.
 - [ ] With Auto save off, edit a file, switch sessions and return. Check that the draft remains and disk is unchanged.

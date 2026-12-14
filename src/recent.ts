@@ -3,6 +3,33 @@
 
 export const RECENT_LIMIT = 8;
 
+/** Search queries live only as long as their session's shell tab. */
+export function searchHistories() {
+  const sessions = new Map<string, string[]>();
+  return {
+    forSession(key: string) {
+      let searches = sessions.get(key);
+      if (!searches) {
+        searches = [];
+        sessions.set(key, searches);
+      }
+      return searches;
+    },
+    retain(open: ReadonlySet<string>) {
+      for (const [key, history] of sessions) {
+        if (open.has(key)) continue;
+        history.length = 0;
+        sessions.delete(key);
+      }
+    },
+  };
+}
+
+export function rememberSearch(history: string[], query: string) {
+  const text = query.trim();
+  if (text) history.splice(0, history.length, ...pushRecent(history, text, 10));
+}
+
 /** Newest first, no duplicates, capped. */
 export function pushRecent(
   list: readonly string[],

@@ -136,7 +136,7 @@ import {
   lineOffsets,
   parseTable,
 } from "./view";
-import { parseRecent, pushRecent, serializeRecent } from "./recent";
+import { parseRecent, pushRecent, rememberSearch, searchHistories, serializeRecent } from "./recent";
 import { listenForDoubleShift, selectedText } from "./quick-open";
 import { filterBrowseEntries, limitEntries, parentOf, readBrowseFolder, sortEntries, type Entry } from "./browse";
 import {
@@ -154,7 +154,9 @@ import {
 import { revealCommand } from "./reveal";
 import {
   compileGlobs,
+  fileMask,
   fileMatches,
+  hasFileMask,
   globProblem,
   matchesAncestor,
   matchesSelfOrAncestor,
@@ -174,7 +176,7 @@ import {
 } from "./question";
 
 // The startup log and Copy diagnostics report the same build marker.
-const GUI_VERSION = "gui v48";
+const GUI_VERSION = "gui v50";
 const EDITOR_ICON = "file-tree";
 const GIT_BLUE = "var(--flattree-git-modified, light-dark(#2463b5, #82adff))";
 const GIT_GREEN = "var(--flattree-git-added, light-dark(#1a7138, #71cf91))";
@@ -960,13 +962,15 @@ type QuestionHost = {
 
 const SEARCH_LIMIT = 200;
 
-function createFileSearch(model: () => Files, query: () => string) {
+function createFileSearch(model: () => Files, query: () => string, mode: "path" | "tree") {
   const [found, setFound] = createSignal<readonly string[]>([]);
   const [searching, setSearching] = createSignal(false);
   const [searchError, setSearchError] = createSignal("");
   const [highlight, setHighlight] = createSignal<string>();
+  let completed = "";
   const exclusions = createMemo(activeExclusions);
-  const results = createMemo(() => fileMatches(found(), query(), exclusions()));
+  const mask = createMemo(() => mode === "path" ? fileMask(query()) : undefined);
+  const results = createMemo(() => fileMatches(found(), query(), exclusions(), mask()));
   const picked = () => {
     const value = highlight();
     return value && results().includes(value) ? value : results()[0];
@@ -979,11 +983,16 @@ function createFileSearch(model: () => Files, query: () => string) {
     setSearchError("");
     setSearching(!!text);
     if (!text) return;
+    const needle = mask()?.query ?? text;
     const file = model();
     const request = new AbortController();
     const timer = setTimeout(() => {
-      void file.search(text, { kind: "file", limit: SEARCH_LIMIT, signal: request.signal })
-        .then((paths) => { if (!request.signal.aborted) setFound(paths); })
+      void file.search(needle, { kind: "file", limit: SEARCH_LIMIT, signal: request.signal })
+        .then((paths) => {
+          if (request.signal.aborted) return;
+          completed = text;
+          setFound(paths);
+        })
         .catch((error) => { if (!request.signal.aborted) setSearchError(explain(error)); })
         .finally(() => { if (!request.signal.aborted) setSearching(false); });
     }, 120);
@@ -992,10 +1001,17 @@ function createFileSearch(model: () => Files, query: () => string) {
       request.abort();
     });
   });
-  return { found, results, searching, searchError, highlight, setHighlight, picked, exclusions };
+  function takeCompleted() {
+    const text = completed;
+    completed = "";
+    return text;
+  }
+  return { found, results, searching, searchError, highlight, setHighlight, picked, exclusions, takeCompleted };
 }
 
 function PathSearch(props: {
+  ui: Ui;
+  history: string[];
   file: Files;
   root: string;
   fs: FsClient;
@@ -1006,15 +1022,26 @@ function PathSearch(props: {
   dialog?: { close: () => void; resolve: (absolute: string) => Promise<string> };
 }) {
   const [shown, setShown] = createSignal(false);
+  const [historyOpen, setHistoryOpen] = createSignal(false);
   const [error, setError] = createSignal("");
   const query = () => {
+    if (!shown() || historyOpen() || !sameDirectory(props.file.root, props.root)) return "";
     const typed = props.value.trim();
-    const value = props.dialog ? (insideRoot(props.root, typed) ?? typed).replace(/\\/g, "/") : typed;
-    return shown() && sameDirectory(props.file.root, props.root) && isInsideRelative(value) ? value : "";
+    const value = (insideRoot(props.root, typed) ?? typed).replace(/\\/g, "/");
+    return isInsideRelative(value) ? value : "";
   };
-  const { results, searching, searchError, highlight, setHighlight, exclusions, found } =
-    createFileSearch(() => props.file, query);
-  const options = createMemo(() => results().slice(0, 10));
+  const { results, searching, searchError, highlight, setHighlight, exclusions, found, takeCompleted } =
+    createFileSearch(() => props.file, query, "path");
+  const options = createMemo(() => historyOpen() ? props.history : results().slice(0, 10));
+  const expanded = () => historyOpen() || !!query();
+  const message = () => {
+    if (historyOpen()) return options().length ? "" : "No recent searches.";
+    if (error() || searchError()) return error() || searchError();
+    if (searching()) return "Searching…";
+    if (found().length >= SEARCH_LIMIT || results().length > options().length) return "More results possible. Refine your search.";
+    if (options().length) return "";
+    return props.dialog || hasFileMask(props.value) ? "No matches." : "No matches. Enter opens the typed path.";
+  };
   const selected = () => options().indexOf(highlight() ?? "");
   const listId = `flattree-${crypto.randomUUID()}`;
   let list: HTMLDivElement | undefined;
@@ -1029,10 +1056,42 @@ function PathSearch(props: {
     onCleanup(() => cancelAnimationFrame(frame));
   });
   let generation = 0;
-  onCleanup(() => { generation++; });
+  onCleanup(dismiss);
+
+  function remember() {
+    const completed = takeCompleted();
+    rememberSearch(props.history, query() ? props.value : completed);
+  }
+
+  function dismiss() {
+    generation++;
+    remember();
+    setShown(false);
+    setHistoryOpen(false);
+    setHighlight(undefined);
+  }
+
+  function showHistory() {
+    generation++;
+    remember();
+    input?.focus();
+    setShown(true);
+    setHistoryOpen(true);
+    setHighlight(undefined);
+  }
 
   async function choose(path: string) {
     const run = ++generation;
+    if (historyOpen()) {
+      setError("");
+      props.change(path);
+      setHistoryOpen(false);
+      rememberSearch(props.history, path);
+      setHighlight(undefined);
+      input?.focus();
+      input?.select();
+      return;
+    }
     const root = props.root;
     const absolute = canonicalPath(path, root);
     const contained = (candidate: string) => props.fs.contained({ path: candidate, root }).catch(() => false);
@@ -1045,37 +1104,54 @@ function PathSearch(props: {
       setError("Cannot open this file inside the session folder.");
       return;
     }
-    setShown(false);
+    dismiss();
     props.open(props.dialog ? target : path);
   }
 
   return (
     <div style={{ flex: "1", "min-width": "0", position: "relative" }}>
+      <style>{`
+        .flattree-path-search:focus {
+          outline: none !important;
+          box-shadow: none !important;
+          border-color: color-mix(in srgb, currentColor 65%, transparent) !important;
+        }
+      `}</style>
+      <div style={{ position: "relative" }}>
       <input
+        class="flattree-path-search"
         ref={(element) => (input = element)}
         role="combobox" aria-label={props.dialog ? "Search files" : "File path"} aria-autocomplete="list"
-        aria-expanded={!!query()} aria-controls={query() ? listId : undefined}
+        aria-expanded={expanded()} aria-controls={expanded() ? listId : undefined}
         aria-activedescendant={selected() >= 0 ? `${listId}-${selected()}` : undefined}
         placeholder={props.dialog ? "File name or path…" : "Search files or enter a path…"} spellcheck={false} autocomplete="off"
-        style={{ width: "100%", padding: "5px 8px", border: "1px solid color-mix(in srgb, currentColor 20%, transparent)", "border-radius": "6px", background: "transparent", color: "inherit", font: "inherit" }}
+        style={{
+          width: "100%", "box-sizing": "border-box", padding: "5px 32px 5px 8px",
+          border: "1px solid color-mix(in srgb, currentColor 20%, transparent)", "border-radius": "6px",
+          background: "transparent", color: "inherit", font: "inherit",
+        }}
         value={props.value}
         onInput={(event) => {
           generation++;
           setError("");
-          props.change(event.currentTarget.value);
+          const value = event.currentTarget.value;
+          if (!value.trim()) rememberSearch(props.history, takeCompleted());
+          props.change(value);
+          setHistoryOpen(false);
           setShown(true);
         }}
         onFocus={() => setShown(true)}
-        onBlur={() => { generation++; setShown(false); }}
+        onBlur={dismiss}
         onKeyDown={(event) => {
           if (event.isComposing) return;
           if (event.key === "Escape" && shown()) {
             event.preventDefault();
             event.stopPropagation();
-            setShown(false);
+            dismiss();
             props.dialog?.close();
           } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
+            if (!props.value.trim() && !historyOpen() && event.key === "ArrowDown") showHistory();
             setShown(true);
             setHighlight(nextItem(options(), highlight(), event.key === "ArrowDown" ? 1 : -1));
             list?.children[selected()]?.scrollIntoView({ block: "nearest" });
@@ -1084,33 +1160,40 @@ function PathSearch(props: {
             if (props.dialog) event.stopPropagation();
             // Only an explicit keyboard selection overrides the typed path.
             const path = options()[selected()];
-            if (query() && path) void choose(path);
+            if (expanded() && path) void choose(path);
             else {
-              setShown(false);
-              props.submit();
+              const submit = props.dialog || (!historyOpen() && !hasFileMask(props.value));
+              dismiss();
+              if (submit) props.submit();
             }
           }
         }}
       />
-      <Show when={query()}>
+      <button type="button" aria-label="Recent searches" title="Recent searches" aria-expanded={historyOpen()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => historyOpen() ? setHistoryOpen(false) : showHistory()}
+        style={{ position: "absolute", right: "3px", top: "0", bottom: "0", width: "26px", display: "grid",
+          "place-items": "center", padding: "0", color: "inherit", background: "transparent", border: "none", cursor: "pointer" }}>
+        <props.ui.Icon name="fill-triangle-down" size="small" />
+      </button>
+      </div>
+      <Show when={expanded()}>
         <div style={{ position: props.dialog ? "static" : "absolute", top: "100%", left: "0", right: "0", "z-index": "5", padding: "4px", "border-radius": "8px", background: "var(--background-stronger, Canvas)", color: "var(--text-base, CanvasText)", "box-shadow": props.dialog ? "none" : "0 4px 18px #0003", "font-size": "12px" }}>
-          <div id={listId} role="listbox" aria-label="Session files" ref={(el) => (list = el)}
+          <div id={listId} role="listbox" aria-label={historyOpen() ? "Recent searches" : "Session files"} ref={(el) => (list = el)}
             style={{ "max-height": "min(320px, 45vh)", overflow: "auto" }}>
             <For each={options()}>{(path, index) => (
               <div role="option" id={`${listId}-${index()}`} aria-selected={highlight() === path}
                 title={path} onMouseDown={(event) => event.preventDefault()}
                 onClick={() => void choose(path)}
                 style={{ cursor: "pointer", padding: "5px 8px", "border-radius": "5px", background: highlight() === path ? "color-mix(in srgb, currentColor 12%, transparent)" : undefined }}>
-                <span style={{ display: "flex", gap: "6px" }}><FileIcon path={path} /><strong>{basenameOf(path)}</strong></span>
-                <div style={{ opacity: "0.65", "overflow-wrap": "anywhere" }}>{folderOfTreePath(path) || "."}</div>
+                <Show when={!historyOpen()} fallback={<span style={{ "overflow-wrap": "anywhere" }}>{path}</span>}>
+                  <span style={{ display: "flex", gap: "6px" }}><FileIcon path={path} /><strong>{basenameOf(path)}</strong></span>
+                  <div style={{ opacity: "0.65", "overflow-wrap": "anywhere" }}>{folderOfTreePath(path) || "."}</div>
+                </Show>
               </div>
             )}</For>
           </div>
-          <div role="status">
-            {error() || searchError() || (searching() ? "Searching…" :
-              found().length >= SEARCH_LIMIT || results().length > options().length ? "More results possible. Refine your search." :
-              !options().length ? props.dialog ? "No matches." : "No matches. Enter opens the typed path." : "")}
-          </div>
+          <div role="status">{message()}</div>
         </div>
       </Show>
     </div>
@@ -1118,6 +1201,7 @@ function PathSearch(props: {
 }
 
 function Editor(props: {
+  history: string[];
   actions: ActionMenu;
   fs: FsClient;
   git: ReturnType<typeof createGitDecorations>;
@@ -2371,7 +2455,7 @@ function Editor(props: {
             <div
               style={{ display: "flex", gap: "6px", "align-items": "center" }}
             >
-              <PathSearch file={props.question.screen.file} root={props.base()} fs={props.fs}
+              <PathSearch ui={props.ui} history={props.history} file={props.question.screen.file} root={props.base()} fs={props.fs}
                 value={pathInput()} change={setPathInput} open={props.open} submit={() => void submitPath()} />
               <props.ui.IconButton
                 icon="open-file"
@@ -3724,7 +3808,7 @@ function TreeRail(props: {
     sameDirectory(props.file.root, props.sessionDirectory());
 
   const { found, results, searching, searchError, highlight, setHighlight, picked, exclusions } =
-    createFileSearch(() => props.file, () => props.visible() && scoped() ? railQuery().trim() : "");
+    createFileSearch(() => props.file, () => props.visible() && scoped() ? railQuery().trim() : "", "tree");
 
   const rules = createMemo(() => {
     const settings = treeSettings();
@@ -4419,6 +4503,8 @@ export default Plugin.define({
     console.log(`[flattree-editor] ${GUI_VERSION}`);
     createEffect(() => { setLight(ctx.appearance.mode() === "light"); });
     const fs = ctx.main(Fs);
+    const histories = searchHistories();
+    createEffect(() => histories.retain(new Set(ctx.sessions.list().map((session) => session.key))));
     let source: { visit: object; id: string; field: HTMLTextAreaElement } | undefined;
     let focusFrame = 0;
     function activate(session: MountedSession, id: string) {
@@ -4462,13 +4548,15 @@ export default Plugin.define({
         ctx.screen.current() === screen && sameDirectory(screen.file.root, root);
       if (!current()) return;
       const initial = selectedText(document);
+      const history = histories.forSession(session.key);
       ctx.dialogs.open((dialog) => {
         const [value, setValue] = createSignal(initial);
         const close = () => dialog.close();
         createEffect(() => { if (!current()) close(); });
         return (
           <ctx.ui.Dialog title="Quick Open" size="fit">
-            <PathSearch file={screen.file} root={root} fs={fs} value={value()} change={setValue}
+            <PathSearch ui={ctx.ui} history={history}
+              file={screen.file} root={root} fs={fs} value={value()} change={setValue}
               dialog={{ close, resolve: (path) => existingFilePath(session, path) }}
               submit={close}
               open={(path) => {
@@ -4895,6 +4983,7 @@ export default Plugin.define({
             >
               {(_scope) => {
                 const session = props.session;
+                const history = histories.forSession(session.key);
                 const treePosition = ctx.stores.treePosition(session);
                 const git = createGitDecorations(session, fs, () => panel.visible());
                 const [revision, refresh] = createSignal(0);
@@ -4936,6 +5025,7 @@ export default Plugin.define({
                 <For each={editorIds(panel.open(), props.tab.id)}>
                   {(id) => <div style={{ height: "100%", display: props.tab.id === id ? "block" : "none" }}>
                   <Editor
+                    history={history}
                     actions={actions}
                     fs={fs}
                     git={git}

@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseRecent, pushRecent, serializeRecent } from "../src/recent.ts";
+import { parseRecent, pushRecent, rememberSearch, searchHistories, serializeRecent } from "../src/recent.ts";
+
+test("both search fields share the last ten distinct queries until their session closes", () => {
+  const histories = searchHistories();
+  const quick = histories.forSession("one");
+  const recent = histories.forSession("one");
+  for (let i = 0; i < 12; i++) rememberSearch(quick, `file${i}`);
+  rememberSearch(recent, " file5 ");
+  rememberSearch(recent, "  ");
+  assert.deepEqual(quick, ["file5", "file11", "file10", "file9", "file8", "file7", "file6", "file4", "file3", "file2"]);
+  const other = histories.forSession("two");
+  assert.deepEqual(other, []);
+  rememberSearch(other, "*.java");
+  histories.retain(new Set(["two"]));
+  assert.deepEqual(quick, []);
+  assert.deepEqual(histories.forSession("one"), []);
+  assert.deepEqual(histories.forSession("two"), ["*.java"]);
+});
 
 test("pushRecent puts the newest first", () => {
   assert.deepEqual(pushRecent(["a", "b"], "c"), ["c", "a", "b"]);
