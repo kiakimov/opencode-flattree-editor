@@ -137,6 +137,7 @@ import {
   parseTable,
 } from "./view";
 import { parseRecent, pushRecent, serializeRecent } from "./recent";
+import { listenForDoubleShift, selectedText } from "./quick-open";
 import { filterBrowseEntries, limitEntries, parentOf, readBrowseFolder, sortEntries, type Entry } from "./browse";
 import {
   MAX_TREE_ROWS,
@@ -173,7 +174,7 @@ import {
 } from "./question";
 
 // The startup log and Copy diagnostics report the same build marker.
-const GUI_VERSION = "gui v47";
+const GUI_VERSION = "gui v48";
 const EDITOR_ICON = "file-tree";
 const GIT_BLUE = "var(--flattree-git-modified, light-dark(#2463b5, #82adff))";
 const GIT_GREEN = "var(--flattree-git-added, light-dark(#1a7138, #71cf91))";
@@ -1002,11 +1003,13 @@ function PathSearch(props: {
   change: (value: string) => void;
   submit: () => void;
   open: (path: string) => void;
+  dialog?: { close: () => void; resolve: (absolute: string) => Promise<string> };
 }) {
   const [shown, setShown] = createSignal(false);
   const [error, setError] = createSignal("");
   const query = () => {
-    const value = props.value.trim();
+    const typed = props.value.trim();
+    const value = props.dialog ? (insideRoot(props.root, typed) ?? typed).replace(/\\/g, "/") : typed;
     return shown() && sameDirectory(props.file.root, props.root) && isInsideRelative(value) ? value : "";
   };
   const { results, searching, searchError, highlight, setHighlight, exclusions, found } =
@@ -1015,29 +1018,45 @@ function PathSearch(props: {
   const selected = () => options().indexOf(highlight() ?? "");
   const listId = `flattree-${crypto.randomUUID()}`;
   let list: HTMLDivElement | undefined;
+  let input: HTMLInputElement | undefined;
+  onMount(() => {
+    if (!props.dialog) return;
+    setShown(true);
+    const frame = requestAnimationFrame(() => {
+      input?.focus();
+      input?.select();
+    });
+    onCleanup(() => cancelAnimationFrame(frame));
+  });
   let generation = 0;
   onCleanup(() => { generation++; });
 
   async function choose(path: string) {
     const run = ++generation;
     const root = props.root;
-    const inside = await props.fs.contained({ path: canonicalPath(path, root), root }).catch(() => false);
+    const absolute = canonicalPath(path, root);
+    const contained = (candidate: string) => props.fs.contained({ path: candidate, root }).catch(() => false);
+    const inside = await contained(absolute);
+    if (run !== generation) return;
+    const target = props.dialog && inside ? await props.dialog.resolve(absolute).catch(() => undefined) : absolute;
+    const allowed = inside && target && (target === absolute || (insideRoot(root, target) && await contained(target)));
     if (run !== generation || !query() || !options().includes(path) || matchesSelfOrAncestor(exclusions(), path)) return;
-    if (!inside) {
+    if (!allowed) {
       setError("Cannot open this file inside the session folder.");
       return;
     }
     setShown(false);
-    props.open(path);
+    props.open(props.dialog ? target : path);
   }
 
   return (
     <div style={{ flex: "1", "min-width": "0", position: "relative" }}>
       <input
-        role="combobox" aria-label="File path" aria-autocomplete="list"
+        ref={(element) => (input = element)}
+        role="combobox" aria-label={props.dialog ? "Search files" : "File path"} aria-autocomplete="list"
         aria-expanded={!!query()} aria-controls={query() ? listId : undefined}
         aria-activedescendant={selected() >= 0 ? `${listId}-${selected()}` : undefined}
-        placeholder="Search files or enter a path…" spellcheck={false} autocomplete="off"
+        placeholder={props.dialog ? "File name or path…" : "Search files or enter a path…"} spellcheck={false} autocomplete="off"
         style={{ width: "100%", padding: "5px 8px", border: "1px solid color-mix(in srgb, currentColor 20%, transparent)", "border-radius": "6px", background: "transparent", color: "inherit", font: "inherit" }}
         value={props.value}
         onInput={(event) => {
@@ -1054,6 +1073,7 @@ function PathSearch(props: {
             event.preventDefault();
             event.stopPropagation();
             setShown(false);
+            props.dialog?.close();
           } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             setShown(true);
@@ -1061,6 +1081,7 @@ function PathSearch(props: {
             list?.children[selected()]?.scrollIntoView({ block: "nearest" });
           } else if (event.key === "Enter") {
             event.preventDefault();
+            if (props.dialog) event.stopPropagation();
             // Only an explicit keyboard selection overrides the typed path.
             const path = options()[selected()];
             if (query() && path) void choose(path);
@@ -1072,7 +1093,7 @@ function PathSearch(props: {
         }}
       />
       <Show when={query()}>
-        <div style={{ position: "absolute", top: "100%", left: "0", right: "0", "z-index": "5", padding: "4px", "border-radius": "8px", background: "var(--background-stronger, Canvas)", color: "var(--text-base, CanvasText)", "box-shadow": "0 4px 18px #0003", "font-size": "12px" }}>
+        <div style={{ position: props.dialog ? "static" : "absolute", top: "100%", left: "0", right: "0", "z-index": "5", padding: "4px", "border-radius": "8px", background: "var(--background-stronger, Canvas)", color: "var(--text-base, CanvasText)", "box-shadow": props.dialog ? "none" : "0 4px 18px #0003", "font-size": "12px" }}>
           <div id={listId} role="listbox" aria-label="Session files" ref={(el) => (list = el)}
             style={{ "max-height": "min(320px, 45vh)", overflow: "auto" }}>
             <For each={options()}>{(path, index) => (
@@ -1088,7 +1109,7 @@ function PathSearch(props: {
           <div role="status">
             {error() || searchError() || (searching() ? "Searching…" :
               found().length >= SEARCH_LIMIT || results().length > options().length ? "More results possible. Refine your search." :
-              !options().length ? "No matches. Enter opens the typed path." : "")}
+              !options().length ? props.dialog ? "No matches." : "No matches. Enter opens the typed path." : "")}
           </div>
         </div>
       </Show>
@@ -1103,6 +1124,7 @@ function Editor(props: {
   visible: () => boolean;
   base: () => string;
   path: string;
+  registerFocus: (field: HTMLTextAreaElement) => void;
   lineNavigation: () => LineNavigation | undefined;
   didNavigate: (target: LineNavigation) => void;
   open: (path: string, afterOpen?: () => void) => void;
@@ -2109,18 +2131,11 @@ function Editor(props: {
   const [mirror, setMirror] = createSignal<HTMLDivElement>();
 
   // Each open tab keeps its textarea, including its selection and scroll position.
-  createEffect(on(() => props.visible(), (active) => {
-    if (!active || launcher) return;
-    // Focus on activation, never on a late file read after the user switched to chat.
-    const previous = document.activeElement;
-    const frame = requestAnimationFrame(() => {
-      if (view() === "source" && !compare() && !props.lineNavigation()?.focus &&
-          (document.activeElement === previous || document.activeElement === document.body)) {
-        area()?.focus({ preventScroll: true });
-      }
-    });
-    onCleanup(() => cancelAnimationFrame(frame));
-  }));
+  createEffect(() => {
+    if (launcher || !props.visible() || view() !== "source" || compare() || props.lineNavigation()) return;
+    const field = area();
+    if (field) props.registerFocus(field);
+  });
 
   const numbers = () => {
     const lines = Math.max(1, text().split("\n").length);
@@ -4404,6 +4419,69 @@ export default Plugin.define({
     console.log(`[flattree-editor] ${GUI_VERSION}`);
     createEffect(() => { setLight(ctx.appearance.mode() === "light"); });
     const fs = ctx.main(Fs);
+    let source: { visit: object; id: string; field: HTMLTextAreaElement } | undefined;
+    let focusFrame = 0;
+    function activate(session: MountedSession, id: string) {
+      cancelAnimationFrame(focusFrame);
+      if (!id.startsWith("file:") || !session.server.local) return;
+      const previous = document.activeElement;
+      const visit = session.visit;
+      // The host may focus the tab trigger one frame after selecting the panel.
+      focusFrame = requestAnimationFrame(() => {
+        focusFrame = requestAnimationFrame(() => {
+          if (source?.visit !== visit || source.id !== id || ctx.sessions.current()?.visit !== visit || ctx.dialogs.active()) return;
+          const active = document.activeElement;
+          if (active !== previous && active !== document.body &&
+              active?.querySelector("[data-flattree-tab]")?.getAttribute("data-flattree-tab") !== id) return;
+          source.field.focus({ preventScroll: true });
+        });
+      });
+    }
+
+    // Reselecting a tab does not fire Panel.focus. Include the trigger's padding,
+    // but ignore nested controls such as the close button.
+    function reselect(event: MouseEvent) {
+      if (!(event.target instanceof Element) || event.button !== 0) return;
+      const trigger = event.target.closest('[role="tab"], button, [role="button"]');
+      const label = event.target.closest("[data-flattree-tab]") ?? trigger?.querySelector("[data-flattree-tab]");
+      const id = label?.getAttribute("data-flattree-tab");
+      const session = ctx.sessions.current();
+      if (id && session && source?.id === id && source.visit === session.visit) activate(session, id);
+    }
+    window.addEventListener("click", reselect, true);
+    onCleanup(() => {
+      window.removeEventListener("click", reselect, true);
+      cancelAnimationFrame(focusFrame);
+    });
+    onCleanup(listenForDoubleShift(window, () => {
+      const session = ctx.sessions.current();
+      const screen = ctx.screen.current();
+      if (!session?.server.local || !screen || ctx.dialogs.active()) return;
+      const root = session.directory;
+      const current = () => ctx.sessions.current()?.visit === session.visit &&
+        ctx.screen.current() === screen && sameDirectory(screen.file.root, root);
+      if (!current()) return;
+      const initial = selectedText(document);
+      ctx.dialogs.open((dialog) => {
+        const [value, setValue] = createSignal(initial);
+        const close = () => dialog.close();
+        createEffect(() => { if (!current()) close(); });
+        return (
+          <ctx.ui.Dialog title="Quick Open" size="fit">
+            <PathSearch file={screen.file} root={root} fs={fs} value={value()} change={setValue}
+              dialog={{ close, resolve: (path) => existingFilePath(session, path) }}
+              submit={close}
+              open={(path) => {
+                if (!current()) return;
+                close();
+                cancelLineNavigation();
+                ctx.layout.open(tabKey(path), session, { tab: "select" });
+                activate(session, tabId(path));
+              }} />
+          </ctx.ui.Dialog>
+        );
+      });
+    }));
     const prefs = ctx.stores.preferences;
     const configuration = createMemo(() => parseActionsJSON(prefs.value.actionsJSON));
     const running = new Set<string>();
@@ -4671,6 +4749,12 @@ export default Plugin.define({
       // `wide` is the supported ask for the wider session minimum; `width` was
       // never part of Panel and was silently ignored.
       wide: true,
+      focus(input) {
+        if (!input.restored) activate(input.session, input.tab.id);
+      },
+      enter(input) {
+        activate(input.session, input.tab.id);
+      },
       // Relative and absolute ids are the same file; rewrite them to one form.
       normalize: ({ id, session }) => {
         if (!id.startsWith("file:")) return id;
@@ -4697,7 +4781,8 @@ export default Plugin.define({
               group: PLUGIN,
               title,
               label: () => (
-                <span style={{ display: "inline-flex", "align-items": "center", gap: "5px", "min-width": "0" }}>
+                <span data-flattree-tab={id}
+                  style={{ display: "inline-flex", "align-items": "center", gap: "5px", "min-width": "0" }}>
                   <FileIcon path={path} />
                   <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>{title}</span>
                 </span>
@@ -4855,6 +4940,10 @@ export default Plugin.define({
                     fs={fs}
                     git={git}
                     visible={() => panel.visible() && props.tab.id === id}
+                    registerFocus={(field) => {
+                      source = { visit: session.visit, id, field };
+                      onCleanup(() => { if (source?.field === field) source = undefined; });
+                    }}
                     base={() => session.directory}
                     path={pathFromId(id, session.directory)}
                     lineNavigation={() => {

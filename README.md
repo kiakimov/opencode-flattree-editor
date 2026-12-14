@@ -17,11 +17,18 @@ to the `plugins` array in your global OpenCode config, `~/.config/opencode/openc
 ```
 
 Keep the other entries in your `plugins` array. If you already use a local
-checkout, replace its entry. Use `opencode-flattree-editor@1.1.0` to pin this
+checkout, replace its entry. Use `opencode-flattree-editor@1.2.0` to pin this
 release instead of following the npm `latest` tag.
 
 Open the panel with **+ → File Editor**, `/flattree`, or `Cmd/Ctrl+Shift+E`.
 The original `opencode-file-editor` uses the same shortcut.
+
+## What's new in 1.2.0
+
+- Tap `Shift` twice to search the session folder by file name or path.
+  Select text in the editor or chat first to use it as the search query.
+- Selecting a Source tab or clicking it again returns keyboard focus to the
+  editor. Restoring a session keeps focus in the chat if you are typing there.
 
 ## What's new in 1.1.0
 
@@ -51,6 +58,11 @@ the upstream project. The upstream Git history is not included.
 
 ## Open and navigate
 
+- **Quick Open.** Tap `Shift` twice in a local session, even with the editor
+  panel closed. Selected text fills the search field. Type part of a file name
+  or path to see up to ten matches under the session folder. Use ↑/↓ and Enter
+  or click a result to open it. Esc or Enter without a selection closes the dialog.
+
 - **File Editor.** Open it from the session panel's **+ → File Editor**, run
   `/flattree`, or use `Cmd/Ctrl+Shift+E`. Matching text-file links in local chats
   open directly in editor tabs, including names with no extension. `src/main.ts:42`
@@ -61,8 +73,8 @@ the upstream project. The upstream Git history is not included.
   select a range. Percent-encoded filenames, including spaces, are decoded.
   Folder links open in Browse. Other URL schemes, remote `file://` links,
   and files the editor cannot display go to OpenCode's other handlers.
-  Quick Open searches by name, including in collapsed
-  folders. Click a suggestion or use ↑/↓ and Enter. Esc dismisses it.
+- **File Editor path field.** Search by name, including in collapsed folders.
+  Click a suggestion or use ↑/↓ and Enter. Esc dismisses the suggestions.
   Enter without a selected suggestion opens the typed path. The dropdown shows
   up to ten matches after exclusions. You can also paste a path outside the session.
 - **Tabs and Recent.** The **File Editor** tab returns after the last file
@@ -391,6 +403,16 @@ Use OpenCode Desktop 2.5.1 for these checks:
       shows `flattree-editor` active.
 - [ ] Resize on both sides, toggle Flat, check the Flattree editor settings page and reopen the tree.
 - [ ] Open two files, switch between them, check reveal and close both to restore Recent.
+- [ ] Select text in a Source tab, switch to another file and return. Check
+      that the editor has focus and the selection and scroll position are intact.
+- [ ] Move focus to chat. Click the active file tab's label, then repeat on its
+      padding. Both clicks should return focus to the editor at the previous cursor.
+- [ ] Restore a session with an open Source tab while typing in chat. Check that
+      typing stays in chat. Clicking the tab's close button must not focus that editor.
+- [ ] With the editor panel closed, select text in chat and tap `Shift` twice.
+      Check that Quick Open uses the selection and lists at most ten session files.
+      Repeat with a selection in the editor. Check ↑/↓ and Enter, Esc, and
+      Enter without a selected result. Only the selected result should open.
 - [ ] Single-click a tree file (highlight only), then double-click it. Check Enter and Space too.
 - [ ] Find Word wrap and Tree exclusions in Settings search. Verify row focus and scrolling.
 - [ ] With Auto save off, edit a file, switch sessions and return. Check that the draft remains and disk is unchanged.

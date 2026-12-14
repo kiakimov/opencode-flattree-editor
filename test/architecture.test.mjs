@@ -30,6 +30,7 @@ const RENDERER_MODULES = [
   "glob",
   "settings",
   "question",
+  "quick-open",
 ];
 
 test("renderer modules never import Node builtins", () => {
