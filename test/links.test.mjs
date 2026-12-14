@@ -66,7 +66,7 @@ test("isFileLink accepts files and rejects URLs and prose", () => {
   assert.equal(isFileLink({ href: "README.md" }), true);
   assert.equal(isFileLink({ href: "src/a.ts" }), true);
   assert.equal(isFileLink({ href: "C:\\x\\a.ts" }), true);
-  assert.equal(isFileLink({ href: "file:///C:/x/a.ts", exact: true }), false);
+  assert.equal(isFileLink({ href: "file:///C:/x/a.ts", exact: true }), true);
   assert.equal(isFileLink({ href: "C:/x/Makefile" }), true);
   assert.equal(isFileLink({ href: "dir", exact: true }), true);
   assert.equal(isFileLink({ href: " https://example.com ", exact: true }), false);
@@ -81,11 +81,36 @@ test("isFileLink accepts files and rejects URLs and prose", () => {
 
 test("a known file flag never makes an explicit URI eligible", () => {
   fc.assert(fc.property(fc.string({ maxLength: 80 }), (suffix) => {
-    for (const prefix of ["https://", "file://", "mailto:", "opencode:"]) {
+    for (const prefix of ["https://", "file://remote.invalid/", "mailto:", "opencode:"]) {
       assert.equal(isFileLink({ href: `${prefix}${suffix}#L42`, exact: true }), false);
       assert.equal(isFileLink({ href: `${prefix}${suffix}:43-45`, exact: true }), false);
     }
   }), FUZZ);
+});
+
+test("local file URLs decode paths and support the same line citations", () => {
+  for (const suffix of ["#L43-L45", ":43-45"]) {
+    const href = `file:///C:/My%20Project/readme.md${suffix}`;
+    assert.equal(isFileLink({ href }), true);
+    const location = fileLinkLocation(href);
+    assert.equal(location.path, "C:/My Project/readme.md");
+    assert.deepEqual(location.lines, { start: 43, end: 45 });
+  }
+  assert.equal(fileLinkLocation("file://localhost/work/docs/").path, "/work/docs/");
+  assert.deepEqual(fileLinkLocation("file:///work/src.ts#L42").lines, { start: 42, end: 42 });
+  assert.equal(fileLinkLocation("file:///work/note.txt%20").path, "/work/note.txt ");
+  assert.equal(fileLinkLocation("file:///work/src%23L42").lines, undefined);
+
+  fc.assert(fc.property(fc.array(fc.constantFrom("a", " ", "é", "#", "%", "8"), { maxLength: 30 }), (chars) => {
+    const name = `${chars.join("")}#L42.ts`;
+    const location = fileLinkLocation(`file:///work/${encodeURIComponent(name)}`);
+    assert.equal(location.path, `/work/${name}`);
+    assert.equal(location.lines, undefined);
+  }), FUZZ);
+  for (const href of ["file:relative.txt", "file:////remote/path", "file:///work/not%ZZ.ts", "file:///work/a%2Fb.ts",
+    "file:///work/a%5Cb.ts", "file:///work/a%00.ts", "file:///work/src.ts#section"]) {
+    assert.equal(isFileLink({ href, exact: true }), false, href);
+  }
 });
 
 test("file links round-trip line numbers and ranges across workspace roots", () => {

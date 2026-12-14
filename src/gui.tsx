@@ -170,7 +170,7 @@ import {
 } from "./question";
 
 // The startup log and Copy diagnostics report the same build marker.
-const GUI_VERSION = "gui v41";
+const GUI_VERSION = "gui v42";
 const EDITOR_ICON = "file-tree";
 const GIT_BLUE = "var(--flattree-git-modified, light-dark(#2463b5, #82adff))";
 const GIT_GREEN = "var(--flattree-git-added, light-dark(#1a7138, #71cf91))";
@@ -4952,11 +4952,16 @@ export default Plugin.define({
 
     async function resolveLink(link: Link, directory: string, inspectText = false) {
       const location = fileLinkLocation(link.href);
+      if (!location.path) return { target: null };
       const base = linkBase(link, directory);
       const target = await fs.linkTarget({ path: location.path, base, inspectText }).catch(() => null);
-      if (target || !location.lines) return { target, lines: location.lines };
       // A real filename may end in the same characters as a line suffix.
-      return { target: await fs.linkTarget({ path: link.href, base, inspectText }).catch(() => null) };
+      const literalPath = location.fileUrl ? location.literalPath : location.lines ? link.href.trim() : undefined;
+      if (target || !literalPath) return { target, lines: location.lines, fileUrl: location.fileUrl };
+      return {
+        target: await fs.linkTarget({ path: literalPath, base, inspectText }).catch(() => null),
+        fileUrl: location.fileUrl,
+      };
     }
 
     // Let the host choose its next handler when the editor cannot show the target.
@@ -4977,9 +4982,9 @@ export default Plugin.define({
         const directory = session.directory;
         const order = ++browseOrder;
         const navigation = cancelLineNavigation();
-        void resolveLink(link, directory, true).then(async ({ target, lines }) => {
+        void resolveLink(link, directory, true).then(async ({ target, lines, fileUrl }) => {
           const absolute = target?.kind === "file" ? canonicalPath(target.path, directory) : undefined;
-          const path = absolute && lines ? await existingFilePath(session, absolute) : absolute;
+          const path = absolute && (lines || fileUrl) ? await existingFilePath(session, absolute) : absolute;
           const current = localLinkSession(link);
           if (current?.visit !== session.visit || !sameDirectory(current.directory, directory)) return;
           if (target?.kind === "directory") {
@@ -4992,7 +4997,9 @@ export default Plugin.define({
             forwardingLink = true;
             try {
               const suffix = lines ? `#L${lines.start}${lines.end === lines.start ? "" : `-L${lines.end}`}` : "";
-              const fallback = target ? { ...link, href: target.path + suffix, base: undefined, exact: true } : link;
+              const fallback = target && !fileUrl
+                ? { ...link, href: target.path + suffix, base: undefined, exact: true }
+                : link;
               if (!ctx.links.open(fallback)) {
                 ctx.toast.show({ title: "No viewer for this path", description: fallback.href, variant: "error" });
               }

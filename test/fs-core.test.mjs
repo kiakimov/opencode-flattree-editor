@@ -15,11 +15,18 @@ import {
   looksLikeText,
   parseGitChanges,
   readTextFile,
+  resolvePath,
   samePath,
   writeTextFile,
 } from "../src/fs-core.ts";
 
 const dir = await mkdtemp(join(tmpdir(), "fs-core-"));
+
+test("resolving a decoded file URL keeps spaces at the end of the filename", () => {
+  const path = join(dir, "note.txt ");
+  assert.equal(resolvePath(path, dir), path);
+  assert.equal(resolvePath("note.txt ", dir), path);
+});
 
 test("message paths distinguish folders, text, and files for the default preview", async () => {
   const folder = join(dir, "notes.pdf");

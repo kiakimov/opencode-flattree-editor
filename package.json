@@ -1,6 +1,6 @@
 {
   "name": "opencode-flattree-editor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "File editor, compact project tree, folder browser, Git marks, and code questions for OpenCode Desktop.",
   "repository": {
     "type": "git",

@@ -17,7 +17,7 @@ to the `plugins` array in your global OpenCode config, `~/.config/opencode/openc
 ```
 
 Keep the other entries in your `plugins` array. If you already use a local
-checkout, replace its entry. Use `opencode-flattree-editor@1.0.0` to pin this
+checkout, replace its entry. Use `opencode-flattree-editor@1.0.1` to pin this
 release instead of following the npm `latest` tag.
 
 Open the panel with **+ → File Editor**, `/flattree`, or `Cmd/Ctrl+Shift+E`.
@@ -46,9 +46,12 @@ the upstream project. The upstream Git history is not included.
   open directly in editor tabs, including names with no extension. `src/main.ts:42`
   and `src/main.ts#L42` go to line 42; `src/main.ts:42-58` and
   `src/main.ts#L42-L58` both select lines 42 through 58.
-  Folder paths such as `[Docs](./docs/)` open in Browse. Explicit URLs,
-  including `file://`, and files the editor cannot display go to OpenCode's
-  other handlers. Quick Open searches by name, including in collapsed
+  Local `file:///` links also work, such as
+  `file:///home/me/project/src/main.ts#L42`. Use `#L42-L58` or `:42-58` to
+  select a range. Percent-encoded filenames, including spaces, are decoded.
+  Folder links open in Browse. Other URL schemes, remote `file://` links,
+  and files the editor cannot display go to OpenCode's other handlers.
+  Quick Open searches by name, including in collapsed
   folders. Click a suggestion or use ↑/↓ and Enter. Esc dismisses it.
   Enter without a selected suggestion opens the typed path. The dropdown shows
   up to ten matches after exclusions. You can also paste a path outside the session.

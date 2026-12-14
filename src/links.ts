@@ -3,9 +3,9 @@
 
 import type { LineSpan } from "./question.ts";
 
-/** Match the host's line anchors and path citations without treating URI schemes as paths. */
-export function fileLinkLocation(href: string): { path: string; lines?: LineSpan } {
-  const path = href.trim();
+type FileLinkLocation = { path: string; lines?: LineSpan; fileUrl?: true; literalPath?: string };
+
+function splitLineSuffix(path: string): FileLinkLocation {
   const hash = /#L([1-9][0-9]*)(?:-L([1-9][0-9]*))?$/.exec(path);
   const colon = hash ? null : /:([1-9][0-9]*)(?:-([1-9][0-9]*))?$/.exec(path);
   const suffix = hash ?? colon;
@@ -17,6 +17,28 @@ export function fileLinkLocation(href: string): { path: string; lines?: LineSpan
   const end = suffix[2] ? Number(suffix[2]) : start;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return { path };
   return { path: file, lines: { start, end } };
+}
+
+/** Decode local file URLs without treating encoded filename characters as line anchors. */
+export function fileLinkLocation(href: string): FileLinkLocation {
+  const value = href.trim();
+  if (!/^file:/i.test(value)) return splitLineSuffix(value);
+  if (!/^file:\/\/(?:\/|localhost\/)/i.test(value)) return { path: "" };
+
+  try {
+    const url = new URL(value);
+    if (url.hostname || url.search || /%2f|%5c/i.test(url.pathname)) return { path: "" };
+    const location = splitLineSuffix(url.pathname + url.hash);
+    if (url.hash && !location.lines) return { path: "" };
+
+    const decodePath = (path: string) => decodeURIComponent(path).replace(/^\/([a-z]:\/)/i, "$1");
+    const path = decodePath(location.path);
+    if (path.startsWith("//") || path.includes("\0")) return { path: "" };
+    const literalPath = !url.hash && location.lines ? decodePath(url.pathname) : undefined;
+    return { path, lines: location.lines, fileUrl: true, literalPath };
+  } catch {
+    return { path: "" };
+  }
 }
 
 // The host may pass bare path candidates such as README or .env from chat.

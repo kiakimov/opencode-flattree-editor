@@ -218,7 +218,7 @@ export class FsError extends Error {
 }
 
 export function resolvePath(path: string, base: string) {
-  let p = path.trim()
+  let p = path
   if (p === "~") p = homedir()
   else if (p.startsWith("~/") || p.startsWith("~\\"))
     p = resolve(homedir(), p.slice(2))
